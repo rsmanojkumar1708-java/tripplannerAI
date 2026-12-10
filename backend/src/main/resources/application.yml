@@ -1,0 +1,65 @@
+server:
+  port: ${SERVER_PORT:18082}
+
+spring:
+  application:
+    name: kerala-trip-planner
+  config:
+    import: optional:file:.env[.properties],optional:file:.env.gemini[.properties]
+  mail:
+    host: ${SMTP_HOST:smtp.gmail.com}
+    port: ${SMTP_PORT:587}
+    username: ${SMTP_USERNAME:}
+    password: ${SMTP_PASSWORD:}
+    properties:
+      mail:
+        smtp:
+          auth: true
+          starttls:
+            enable: true
+          ssl:
+            trust: smtp.gmail.com
+  datasource:
+    url: jdbc:h2:mem:walletdb;MODE=PostgreSQL;DB_CLOSE_DELAY=-1;DATABASE_TO_LOWER=TRUE
+    driver-class-name: org.h2.Driver
+    username: sa
+    password: ""
+  h2:
+    console:
+      enabled: true
+      path: /h2-console
+  jpa:
+    hibernate:
+      ddl-auto: none
+    open-in-view: false
+    properties:
+      hibernate:
+        format_sql: true
+  sql:
+    init:
+      mode: always
+
+app:
+  jwt:
+    secret: ${WALLET_JWT_SECRET:${random.uuid}${random.uuid}}
+    expiration-ms: 86400000
+  gemini:
+    api-key: ${GEMINI_API_KEY:}
+    model: ${GEMINI_MODEL:gemini-3.5-flash-lite}
+  openai:
+    api-key: ${OPENAI_API_KEY:}
+    model: ${OPENAI_MODEL:gpt-4o-mini}
+
+---
+spring:
+  config:
+    activate:
+      on-profile: postgres
+  datasource:
+    url: jdbc:postgresql://localhost:5432/walletdb
+    driver-class-name: org.postgresql.Driver
+    username: ${WALLET_DB_USERNAME:wallet_user}
+    password: ${WALLET_DB_PASSWORD}
+  sql:
+    init:
+      mode: always
