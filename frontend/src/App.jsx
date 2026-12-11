@@ -1,5 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { authApi } from './api/authApi.js';
 import { tripApi } from './api/tripApi.js';
+import TripAuthPage from './components/TripAuthPage.jsx';
 
 const CATEGORIES = ['TRANSPORT', 'ACCOMMODATION', 'FOOD', 'ACTIVITIES', 'OTHER'];
 const INITIAL_CHAT = [{
@@ -26,11 +28,17 @@ function todayAsInputValue() {
 
 export default function App() {
   const [tripId, setTripId] = useState(() => localStorage.getItem('kerala_trip_id'));
+  const [currentUser, setCurrentUser] = useState(null);
+  const [authLoading, setAuthLoading] = useState(true);
+  const [authMessage, setAuthMessage] = useState('');
   const [trip, setTrip] = useState(null);
+  const [allTrips, setAllTrips] = useState([]);
+  const [tripsLoading, setTripsLoading] = useState(false);
   const [expenses, setExpenses] = useState([]);
   const [summary, setSummary] = useState(null);
   const [activeTab, setActiveTab] = useState('overview');
-  const [loading, setLoading] = useState(Boolean(localStorage.getItem('kerala_trip_id')));
+  const [loading, setLoading] = useState(false);
+  const [showTripForm, setShowTripForm] = useState(false);
   const [error, setError] = useState('');
   const [chatMessages, setChatMessages] = useState(INITIAL_CHAT);
   const [chatInput, setChatInput] = useState('');
@@ -50,13 +58,17 @@ export default function App() {
   });
   const chatEndRef = useRef(null);
 
-  async function refreshTrip(id = tripId) {
-    if (!id) return;
-    const [tripData, expenseData, summaryData] = await Promise.all([
+  async function loadTrip(id) {
+    return Promise.all([
       tripApi.getTrip(id),
       tripApi.getExpenses(id),
       tripApi.getSummary(id),
     ]);
+  }
+
+  async function refreshTrip(id = tripId) {
+    if (!id) return;
+    const [tripData, expenseData, summaryData] = await loadTrip(id);
     setTrip(tripData);
     setExpenses(expenseData);
     setSummary(summaryData);
@@ -67,13 +79,60 @@ export default function App() {
   }
 
   useEffect(() => {
-    if (!tripId) {
+    function handleAuthExpired() {
+      setCurrentUser(null);
+      setAuthMessage('Your session expired. Sign in again to continue.');
+      setTrip(null);
+      setExpenses([]);
+      setSummary(null);
       setLoading(false);
-      return;
     }
 
-    refreshTrip(tripId)
+    window.addEventListener('auth-expired', handleAuthExpired);
+    return () => window.removeEventListener('auth-expired', handleAuthExpired);
+  }, []);
+
+  useEffect(() => {
+    let active = true;
+    authApi.me()
+      .then((user) => {
+        if (active) setCurrentUser(user);
+      })
+      .catch((authError) => {
+        if (active && authError.status !== 401) {
+          setAuthMessage(`Could not restore your sign-in: ${authError.message}`);
+        }
+      })
+      .finally(() => {
+        if (active) setAuthLoading(false);
+      });
+    return () => { active = false; };
+  }, []);
+
+  useEffect(() => {
+    if (authLoading || !currentUser) return undefined;
+    if (!tripId) {
+      setTrip(null);
+      setLoading(false);
+      return undefined;
+    }
+
+    let active = true;
+    setLoading(true);
+    setError('');
+    loadTrip(tripId)
+      .then(([tripData, expenseData, summaryData]) => {
+        if (!active) return;
+        setTrip(tripData);
+        setExpenses(expenseData);
+        setSummary(summaryData);
+        setExpenseForm((current) => ({
+          ...current,
+          paidBy: current.paidBy || tripData.participants[0] || '',
+        }));
+      })
       .catch((loadError) => {
+        if (!active) return;
         if (loadError.status === 404) {
           localStorage.removeItem('kerala_trip_id');
           setTripId(null);
@@ -81,8 +140,28 @@ export default function App() {
           setError(loadError.message);
         }
       })
-      .finally(() => setLoading(false));
-  }, [tripId]);
+      .finally(() => {
+        if (active) setLoading(false);
+      });
+    return () => { active = false; };
+  }, [authLoading, currentUser, tripId]);
+
+  useEffect(() => {
+    if (authLoading || !currentUser || tripId) return undefined;
+    let active = true;
+    setTripsLoading(true);
+    tripApi.getTrips()
+      .then((trips) => {
+        if (active) setAllTrips(trips);
+      })
+      .catch((listError) => {
+        if (active) setError(listError.message);
+      })
+      .finally(() => {
+        if (active) setTripsLoading(false);
+      });
+    return () => { active = false; };
+  }, [authLoading, currentUser, tripId]);
 
   useEffect(() => {
     chatEndRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
@@ -111,7 +190,9 @@ export default function App() {
       localStorage.setItem('kerala_trip_id', created.id);
       setTripId(String(created.id));
       setTrip(created);
+      setAllTrips((current) => [created, ...current.filter((item) => item.id !== created.id)]);
       setChatMessages(INITIAL_CHAT);
+      setShowTripForm(false);
       setLoading(true);
     } catch (createError) {
       setError(createError.message);
@@ -126,8 +207,45 @@ export default function App() {
     setSummary(null);
     setChatMessages(INITIAL_CHAT);
     setTripForm((current) => ({ ...current, participants: '' }));
+    setShowTripForm(true);
     setError('');
     setLoading(false);
+  }
+
+  function showAllTrips() {
+    localStorage.removeItem('kerala_trip_id');
+    setTripId(null);
+    setTrip(null);
+    setExpenses([]);
+    setSummary(null);
+    setShowTripForm(false);
+    setError('');
+  }
+
+  function openTrip(selectedTrip) {
+    localStorage.setItem('kerala_trip_id', selectedTrip.id);
+    setTrip(null);
+    setTripId(String(selectedTrip.id));
+    setShowTripForm(false);
+    setLoading(true);
+    setError('');
+  }
+
+  async function logout() {
+    try {
+      await authApi.logout();
+    } catch (logoutError) {
+      setAuthMessage(`Could not complete sign-out: ${logoutError.message}`);
+    } finally {
+      localStorage.removeItem('kerala_trip_id');
+      setTripId(null);
+      setTrip(null);
+      setExpenses([]);
+      setSummary(null);
+      setCurrentUser(null);
+      setShowTripForm(false);
+      setLoading(false);
+    }
   }
 
   async function addExpense(event) {
@@ -184,6 +302,22 @@ export default function App() {
     }
   }
 
+  if (authLoading) {
+    return <main className="loading-screen"><span className="loader" /> Checking your account...</main>;
+  }
+
+  if (!currentUser) {
+    return (
+      <TripAuthPage
+        message={authMessage}
+        onAuthenticated={(user) => {
+          setCurrentUser(user);
+          setAuthMessage('');
+        }}
+      />
+    );
+  }
+
   if (loading) {
     return <main className="loading-screen"><span className="loader" /> Loading your trip...</main>;
   }
@@ -191,7 +325,13 @@ export default function App() {
   if (!trip) {
     return (
       <main className="setup-shell">
-        <div className="setup-brand"><span className="brand-mark">K</span><span>Kerala Compass</span></div>
+        <div className="landing-top">
+          <div className="setup-brand"><span className="brand-mark">K</span><span>Kerala Compass</span></div>
+          <div className="account-tools">
+            <span>Signed in as <strong>{currentUser.fullName}</strong></span>
+            <button type="button" className="btn-quiet" onClick={logout}>Sign out</button>
+          </div>
+        </div>
         <section className="setup-card">
           <div className="setup-copy">
             <span className="eyebrow">YOUR GROUP ADVENTURE STARTS HERE</span>
@@ -203,35 +343,74 @@ export default function App() {
               <span><b>03</b> Kerala travel chat</span>
             </div>
           </div>
-          <form className="trip-form" onSubmit={createTrip}>
-            <div className="section-kicker">LET’S GET THE BASICS</div>
-            <h2>Set up your trip</h2>
-            <label className="field">
-              <span>Trip name</span>
-              <input value={tripForm.name} maxLength="120" onChange={(event) => setTripForm({ ...tripForm, name: event.target.value })} required />
-            </label>
-            <label className="field">
-              <span>Starting city</span>
-              <input value={tripForm.originCity} maxLength="120" placeholder="e.g. Bengaluru" onChange={(event) => setTripForm({ ...tripForm, originCity: event.target.value })} required />
-            </label>
-            <div className="field-pair">
-              <label className="field">
-                <span>Start date</span>
-                <input type="date" value={tripForm.startDate} onChange={(event) => setTripForm({ ...tripForm, startDate: event.target.value })} required />
-              </label>
-              <label className="field">
-                <span>Days</span>
-                <input type="number" min="1" max="60" value={tripForm.days} onChange={(event) => setTripForm({ ...tripForm, days: event.target.value })} required />
-              </label>
+          {showTripForm ? (
+            <div className="trip-form">
+              <button type="button" className="text-button back-link" onClick={() => { setShowTripForm(false); setError(''); }}>← All shared trips</button>
+              <div className="section-kicker">LET’S GET THE BASICS</div>
+              <h2>Set up your trip</h2>
+              <form onSubmit={createTrip}>
+                <label className="field">
+                  <span>Trip name</span>
+                  <input value={tripForm.name} maxLength="120" onChange={(event) => setTripForm({ ...tripForm, name: event.target.value })} required />
+                </label>
+                <label className="field">
+                  <span>Starting city</span>
+                  <input value={tripForm.originCity} maxLength="120" placeholder="e.g. Bengaluru" onChange={(event) => setTripForm({ ...tripForm, originCity: event.target.value })} required />
+                </label>
+                <div className="field-pair">
+                  <label className="field">
+                    <span>Start date</span>
+                    <input type="date" value={tripForm.startDate} onChange={(event) => setTripForm({ ...tripForm, startDate: event.target.value })} required />
+                  </label>
+                  <label className="field">
+                    <span>Days</span>
+                    <input type="number" min="1" max="60" value={tripForm.days} onChange={(event) => setTripForm({ ...tripForm, days: event.target.value })} required />
+                  </label>
+                </div>
+                <label className="field">
+                  <span>Friends’ names <small>Separate names with commas</small></span>
+                  <textarea rows="2" value={tripForm.participants} placeholder="Asha, Rahul, Sam" onChange={(event) => setTripForm({ ...tripForm, participants: event.target.value })} required />
+                </label>
+                {error && <div className="alert-error" role="alert">{error}</div>}
+                <button type="submit" className="btn-primary">Create our trip <span aria-hidden="true">→</span></button>
+                <p className="form-note">Everyone with an account can view and update shared trip expenses.</p>
+              </form>
             </div>
-            <label className="field">
-              <span>Friends’ names <small>Separate names with commas</small></span>
-              <textarea rows="2" value={tripForm.participants} placeholder="Asha, Rahul, Sam" onChange={(event) => setTripForm({ ...tripForm, participants: event.target.value })} required />
-            </label>
-            {error && <div className="alert-error" role="alert">{error}</div>}
-            <button type="submit" className="btn-primary">Create our trip <span aria-hidden="true">→</span></button>
-            <p className="form-note">Your group can add expenses and settle up as you go.</p>
-          </form>
+          ) : (
+            <section className="trip-browser">
+              <div className="section-kicker">WELCOME, {currentUser.fullName.toUpperCase()}</div>
+              <h2>Shared trips</h2>
+              <p>Everyone signed in can view every trip and add or remove any trip’s expenses.</p>
+              <div className="shared-access-note">Only share information you’re comfortable making visible to all account holders.</div>
+              {error && <div className="alert-error" role="alert">{error}</div>}
+              <button type="button" className="btn-primary create-trip-button" onClick={() => { setShowTripForm(true); setError(''); }}>
+                Create a trip <span aria-hidden="true">＋</span>
+              </button>
+              {tripsLoading ? (
+                <div className="trip-list-loading"><span className="loader" /> Loading shared trips...</div>
+              ) : allTrips.length > 0 ? (
+                <div className="trip-list">
+                  {allTrips.map((sharedTrip) => (
+                    <button className="shared-trip-card" type="button" key={sharedTrip.id} onClick={() => openTrip(sharedTrip)}>
+                      <span className="trip-card-mark">K</span>
+                      <span className="shared-trip-info">
+                        <strong>{sharedTrip.name}</strong>
+                        <small>{sharedTrip.originCity} · {sharedTrip.days} days · {sharedTrip.participants.length} travelers</small>
+                        <small>Starts {new Date(`${sharedTrip.startDate}T00:00:00`).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' })}</small>
+                      </span>
+                      <span className="trip-card-arrow" aria-hidden="true">→</span>
+                    </button>
+                  ))}
+                </div>
+              ) : (
+                <div className="empty-state dashboard-empty">
+                  <span>🧭</span>
+                  <h3>No shared trips yet</h3>
+                  <p>Create one, then share this site with your friends.</p>
+                </div>
+              )}
+            </section>
+          )}
         </section>
       </main>
     );
@@ -246,7 +425,10 @@ export default function App() {
         </a>
         <div className="topbar-right">
           <span className="trip-chip"><span className="online-dot" /> Trip workspace</span>
+          <button type="button" className="btn-quiet" onClick={showAllTrips}>All trips</button>
           <button type="button" className="btn-quiet" onClick={startNewTrip}>＋ New trip</button>
+          <span className="signed-in-name">{currentUser.fullName}</span>
+          <button type="button" className="btn-quiet" onClick={logout}>Sign out</button>
         </div>
       </header>
 
@@ -346,10 +528,10 @@ export default function App() {
               <div ref={chatEndRef} />
             </div>
             <form className="chat-composer" onSubmit={sendChat}>
-              <input value={chatInput} maxLength="2000" onChange={(event) => setChatInput(event.target.value)} placeholder="Ask your Kerala trip buddy anything..." aria-label="Message the trip planner" />
+              <input value={chatInput} onChange={(event) => setChatInput(event.target.value)} placeholder="Ask your Kerala trip buddy anything..." aria-label="Message the trip planner" />
               <button type="submit" className="send-button" disabled={!chatInput.trim() || chatLoading} aria-label="Send message">↑</button>
             </form>
-            <div className="chat-footnote">Powered by OpenAI · Verify current prices, schedules and opening hours independently.</div>
+            <div className="chat-footnote">AI-generated estimates · Verify current prices, schedules and opening hours independently.</div>
           </section>
         )}
 

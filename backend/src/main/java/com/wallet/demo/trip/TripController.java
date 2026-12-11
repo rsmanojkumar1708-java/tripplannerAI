@@ -29,6 +29,11 @@ public class TripController {
         return tripService.createTrip(request);
     }
 
+    @GetMapping
+    public List<TripResponse> getTrips() {
+        return tripService.getTrips();
+    }
+
     @GetMapping("/{tripId}")
     public TripResponse getTrip(@PathVariable Long tripId) {
         return tripService.getTrip(tripId);

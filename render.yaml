@@ -1,0 +1,32 @@
+services:
+  - type: web
+    name: kerala-compass
+    runtime: docker
+    plan: free
+    region: oregon
+    dockerfilePath: ./Dockerfile
+    dockerContext: .
+    healthCheckPath: /api/health
+    envVars:
+      - key: SPRING_PROFILES_ACTIVE
+        value: postgres
+      - key: DATABASE_URL
+        fromDatabase:
+          name: kerala-compass-db
+          property: connectionString
+      - key: APP_JWT_SECRET
+        generateValue: true
+      - key: AUTH_COOKIE_SECURE
+        value: "true"
+      - key: GEMINI_API_KEY
+        sync: false
+      - key: JAVA_TOOL_OPTIONS
+        value: "-XX:MaxRAMPercentage=60 -XX:InitialRAMPercentage=20 -XX:MaxMetaspaceSize=128m"
+
+databases:
+  - name: kerala-compass-db
+    databaseName: kerala_compass
+    user: kerala_compass
+    plan: 0.1c-256mb
+    region: oregon
+    ipAllowList: []

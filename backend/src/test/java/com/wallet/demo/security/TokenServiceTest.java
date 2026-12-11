@@ -19,6 +19,18 @@ class TokenServiceTest {
         Long userId = tokenService.extractUserId("Bearer " + token);
 
         assertEquals(17L, userId);
+        assertEquals(17L, tokenService.extractUserIdFromToken(token));
+    }
+
+    @Test
+    void rejectsTokensWithoutAPositiveUserId() {
+        TokenService tokenService = new TokenService(TEST_SECRET, 60_000L);
+        String token = tokenService.generateToken(0L, "arjun@demo.com");
+
+        WalletException ex = assertThrows(WalletException.class, () -> tokenService.extractUserIdFromToken(token));
+
+        assertEquals(HttpStatus.UNAUTHORIZED, ex.getStatus());
+        assertEquals("Invalid token payload", ex.getMessage());
     }
 
     @Test

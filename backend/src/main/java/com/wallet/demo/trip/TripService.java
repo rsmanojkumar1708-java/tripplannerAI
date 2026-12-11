@@ -55,6 +55,13 @@ public class TripService {
         return toTripResponse(requireTrip(tripId));
     }
 
+    @Transactional(readOnly = true)
+    public List<TripResponse> getTrips() {
+        return tripRepository.findAllByOrderByIdDesc().stream()
+                .map(TripService::toTripResponse)
+                .toList();
+    }
+
     @Transactional
     public TripExpenseResponse addExpense(Long tripId, TripExpenseRequest request) {
         TripPlan trip = requireTrip(tripId);

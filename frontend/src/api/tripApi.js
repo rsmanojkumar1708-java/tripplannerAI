@@ -3,6 +3,7 @@ const API_BASE = (import.meta.env.VITE_API_BASE_URL || '/api').replace(/\/$/, ''
 async function request(path, options = {}) {
   const response = await fetch(`${API_BASE}${path}`, {
     ...options,
+    credentials: 'same-origin',
     headers: {
       'Content-Type': 'application/json',
       ...(options.headers || {}),
@@ -13,6 +14,9 @@ async function request(path, options = {}) {
 
   const data = await response.json().catch(() => null);
   if (!response.ok) {
+    if (response.status === 401) {
+      window.dispatchEvent(new Event('auth-expired'));
+    }
     const error = new Error(data?.message || data?.detail || `Request failed (${response.status})`);
     error.status = response.status;
     throw error;
@@ -26,6 +30,7 @@ export const tripApi = {
     body: JSON.stringify(trip),
   }),
 
+  getTrips: () => request('/trips'),
   getTrip: (tripId) => request(`/trips/${tripId}`),
   getExpenses: (tripId) => request(`/trips/${tripId}/expenses`),
   getSummary: (tripId) => request(`/trips/${tripId}/summary`),

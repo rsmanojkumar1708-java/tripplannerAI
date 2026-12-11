@@ -18,6 +18,24 @@ import static org.mockito.Mockito.when;
 class TripServiceTest {
 
     @Test
+    void listsSharedTripsNewestFirst() {
+        TripRepository tripRepository = mock(TripRepository.class);
+        TripPlan older = new TripPlan(
+                "Older trip", "Kochi", LocalDate.of(2026, 12, 10), 3, List.of("Asha"));
+        ReflectionTestUtils.setField(older, "id", 1L);
+        TripPlan newest = new TripPlan(
+                "Kerala trip", "Bengaluru", LocalDate.of(2026, 12, 20), 5, List.of("Asha"));
+        ReflectionTestUtils.setField(newest, "id", 2L);
+        when(tripRepository.findAllByOrderByIdDesc()).thenReturn(List.of(newest, older));
+        TripService service = new TripService(tripRepository, mock(TripExpenseRepository.class));
+
+        List<TripResponse> trips = service.getTrips();
+
+        assertEquals(2L, trips.get(0).id());
+        assertEquals("Kerala trip", trips.get(0).name());
+    }
+
+    @Test
     void summarySplitsRemainderCentsAndProducesBalancedSettlements() {
         TripRepository tripRepository = mock(TripRepository.class);
         TripExpenseRepository expenseRepository = mock(TripExpenseRepository.class);
